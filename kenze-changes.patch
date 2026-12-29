@@ -1,0 +1,598 @@
+diff --git a/.env.example b/.env.example
+index 8dbeee2..89e09ae 100644
+--- a/.env.example
++++ b/.env.example
+@@ -1,4 +1,8 @@
+ PORT=3000
++
++# Login password. Use a long one. If empty, there is no login and the app
++# only listens on this computer (127.0.0.1).
++APP_PASSWORD=
+ DATABASE_PATH=data/kenze.sqlite
+ 
+ # Keep simulated until Phase 4. Real Messenger sending is not enabled.
+diff --git a/public/app.js b/public/app.js
+index 52947f6..171504f 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -16,6 +16,7 @@ async function api(method, path, body) {
+   if (body !== undefined) opts.body = JSON.stringify(body);
+   const res = await fetch(`/api${path}`, opts);
+   const data = await res.json().catch(() => ({}));
++  if (res.status === 401) showLogin();
+   if (!res.ok) throw Object.assign(new Error(data.error || 'خطأ من الخادم'), { code: data.code, status: res.status });
+   return data;
+ }
+@@ -38,6 +39,8 @@ const state = {
+   query: '',
+   templates: [],
+   catalogMeta: null,
++  suggestionKind: null,
++  suggestionsOpen: window.innerWidth > 680,
+   pendingSend: false,      // guard against double-send
+   mobilePanel: 'inbox',   // 'inbox' | 'chat' | 'detail'
+ };
+@@ -271,7 +274,7 @@ function renderConvDetail(data) {
+   renderProducts(products, warnings);
+ 
+   // suggestions
+-  renderSuggestions(suggestions, warnings);
++  renderSuggestions(suggestions);
+ 
+   // follow-up banner
+   renderFollowupBanner(followUp, products);
+@@ -292,7 +295,13 @@ function renderMessages(messages) {
+     els.messages.innerHTML = `<div class="muted-text" style="text-align:center;margin-top:40px">لا توجد رسائل بعد</div>`;
+     return;
+   }
+-  els.messages.innerHTML = messages.map(msgHtml).join('');
++  let lastDay = '';
++  els.messages.innerHTML = messages.map((msg) => {
++    const day = new Date(msg.createdAt).toLocaleDateString('ar-EG', { day: 'numeric', month: 'long' });
++    const separator = day === lastDay ? '' : `<div class="day-separator">${day}</div>`;
++    lastDay = day;
++    return separator + msgHtml(msg);
++  }).join('');
+ }
+ 
+ function msgHtml(msg) {
+@@ -305,9 +314,9 @@ function msgHtml(msg) {
+   return `
+     <div class="msg-row ${esc(dir)}">
+       <div class="msg-bubble">
+-        ${esc(msg.body)}
++        <div class="msg-text" dir="auto">${esc(msg.body)}</div>
+         <div class="msg-meta">
+-          <span>${fullTime(msg.createdAt)}</span>
++          <span>${new Date(msg.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
+           ${statusIcon ? `<span class="msg-status-icon">${statusIcon}</span>` : ''}
+         </div>
+         ${simulatedLabel}
+@@ -377,52 +386,36 @@ async function removeProduct(code) {
+ // Suggested Replies
+ // ═══════════════════════════════════════════════
+ 
+-function renderSuggestions(suggestions, warnings) {
++function renderSuggestions(suggestions) {
+   if (!suggestions || !suggestions.length) {
+     els.suggestionsSection.hidden = true;
+     return;
+   }
+   els.suggestionsSection.hidden = false;
+-  els.suggestionsList.innerHTML = suggestions.map((s, i) => suggestionCardHtml(s, i)).join('');
+-
+-  // Expand first card automatically
+-  const first = els.suggestionsList.querySelector('.suggestion-card');
+-  if (first) first.classList.add('expanded', 'preferred');
++  const selected = suggestions.find((s) => s.kind === state.suggestionKind) || suggestions[0];
++  els.suggestionsList.innerHTML = `
++    <div class="suggestion-tabs">
++      ${suggestions.map((s) => `<button class="suggestion-tab ${s === selected ? 'active' : ''}"
++        data-kind="${esc(s.kind)}" aria-pressed="${s === selected}">${esc(s.title)}</button>`).join('')}
++    </div>
++    <div class="suggestion-preview">
++      <div class="suggestion-body-text" dir="auto">${esc(selected.body)}</div>
++      <div class="suggestion-actions">
++        <button class="btn-suggestion-send">إرسال</button>
++        <button class="btn-suggestion-edit">تعديل</button>
++      </div>
++    </div>`;
+ 
+-  // Wire up events
+-  els.suggestionsList.querySelectorAll('.suggestion-header').forEach((header) => {
+-    header.addEventListener('click', (e) => {
+-      if (e.target.closest('button')) return; // let button handle
+-      header.closest('.suggestion-card').classList.toggle('expanded');
+-    });
+-  });
+-  els.suggestionsList.querySelectorAll('.btn-suggestion-send').forEach((btn) => {
+-    btn.addEventListener('click', async () => {
+-      const body = btn.dataset.body;
+-      await sendMessage(body);
+-    });
+-  });
+-  els.suggestionsList.querySelectorAll('.btn-suggestion-edit').forEach((btn) => {
+-    btn.addEventListener('click', () => {
+-      openEditReplyModal(btn.dataset.body);
++  els.suggestionsList.querySelectorAll('.suggestion-tab').forEach((tab) => {
++    tab.addEventListener('click', () => {
++      state.suggestionKind = tab.dataset.kind;
++      renderSuggestions(suggestions);
+     });
+   });
+-}
+-
+-function suggestionCardHtml(s, index) {
+-  return `
+-    <div class="suggestion-card" data-kind="${esc(s.kind)}">
+-      <div class="suggestion-header">
+-        <span class="suggestion-title">${esc(s.title)}</span>
+-        <div class="suggestion-actions">
+-          <button class="btn-suggestion-edit" data-body="${esc(s.body)}"
+-                  aria-label="تعديل الرد">تعديل</button>
+-          <button class="btn-suggestion-send" data-body="${esc(s.body)}"
+-                  aria-label="إرسال الرد">إرسال</button>
+-        </div>
+-      </div>
+-      <div class="suggestion-body-text">${esc(s.body)}</div>
+-    </div>`;
++  els.suggestionsList.querySelector('.btn-suggestion-send')
++    .addEventListener('click', () => sendMessage(selected.body));
++  els.suggestionsList.querySelector('.btn-suggestion-edit')
++    .addEventListener('click', () => openEditReplyModal(selected.body));
+ }
+ 
+ // ═══════════════════════════════════════════════
+@@ -943,6 +936,7 @@ async function loadStatus() {
+ // ═══════════════════════════════════════════════
+ 
+ setInterval(() => {
++  if (!$('login').hidden) return;
+   loadConversations();
+   if (state.activeId) {
+     refreshDetail(state.activeId).then(() => {
+@@ -971,11 +965,63 @@ function esc(str) {
+ // Bootstrap
+ // ═══════════════════════════════════════════════
+ 
++function showLogin() {
++  $('login').hidden = false;
++  $('app').inert = true;
++  $('bottom-nav').inert = true;
++}
++
++$('login-form').addEventListener('submit', async (e) => {
++  e.preventDefault();
++  const errEl = $('login-error');
++  errEl.hidden = true;
++  try {
++    await POST('/auth/login', { password: $('login-password').value });
++    location.reload();
++  } catch (err) {
++    errEl.textContent = err.message;
++    errEl.hidden = false;
++  }
++});
++
++$('btn-logout').addEventListener('click', async () => {
++  await POST('/auth/logout', {});
++  location.reload();
++});
++
++function setTheme(theme) {
++  document.documentElement.dataset.theme = theme;
++  document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#161311' : '#1E1A17';
++  $('btn-theme').setAttribute('aria-pressed', String(theme === 'dark'));
++}
++
++setTheme(document.documentElement.dataset.theme);
++$('btn-theme').addEventListener('click', () => {
++  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
++  setTheme(next);
++  try { localStorage.setItem('theme', next); } catch {}
++});
++
++function applySuggestionsOpen() {
++  els.suggestionsSection.classList.toggle('collapsed', !state.suggestionsOpen);
++  $('btn-toggle-suggestions').setAttribute('aria-expanded', String(state.suggestionsOpen));
++}
++
++$('btn-toggle-suggestions').addEventListener('click', () => {
++  state.suggestionsOpen = !state.suggestionsOpen;
++  applySuggestionsOpen();
++});
++
+ async function init() {
+   // Start on mobile with inbox panel
+   if (window.innerWidth <= 680) {
+     switchMobilePanel('inbox');
+   }
++  applySuggestionsOpen();
++
++  const session = await GET('/auth/session').catch(() => null);
++  if (session && !session.signedIn) return showLogin();
++  $('btn-logout').hidden = !session?.required;
+ 
+   await Promise.all([
+     loadConversations(),
+diff --git a/public/index.html b/public/index.html
+index 0fa1ca7..8ec66ad 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -2,9 +2,16 @@
+ <html lang="ar" dir="rtl">
+ <head>
+   <meta charset="UTF-8" />
+-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
++  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+   <meta name="theme-color" content="#1E1A17" />
+   <title>KENZE — مساعدة الردود</title>
++  <script>
++    // Set the theme before the first paint to avoid a light flash.
++    let savedTheme = null;
++    try { savedTheme = localStorage.getItem('theme'); } catch {}
++    document.documentElement.dataset.theme =
++      savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
++  </script>
+   <link rel="stylesheet" href="/style.css" />
+ </head>
+ <body>
+@@ -12,6 +19,17 @@
+ <!-- ───────────────────────── TOAST ───────────────────────── -->
+ <div id="toast" class="toast" role="status" aria-live="polite"></div>
+ 
++<div id="login" class="login" hidden>
++  <form id="login-form" class="login-card">
++    <div class="empty-logo">K</div>
++    <h1>KENZE</h1>
++    <label for="login-password" class="form-label">كلمة السر</label>
++    <input id="login-password" type="password" class="form-input" autocomplete="current-password" required />
++    <div id="login-error" class="form-error" role="alert" hidden></div>
++    <button id="login-btn" class="btn-primary" type="submit">دخول</button>
++  </form>
++</div>
++
+ <!-- ───────────────────────── APP SHELL ───────────────────── -->
+ <div id="app" class="app">
+ 
+@@ -24,6 +42,12 @@
+         <span class="brand-name">KENZE</span>
+       </div>
+       <div class="sidebar-actions">
++        <button id="btn-theme" class="icon-btn" title="الوضع الليلي" aria-label="الوضع الليلي">
++          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
++        </button>
++        <button id="btn-logout" class="icon-btn" title="تسجيل الخروج" aria-label="تسجيل الخروج" hidden>
++          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
++        </button>
+         <button id="btn-new-conv" class="icon-btn" title="محادثة جديدة" aria-label="محادثة جديدة">
+           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+         </button>
+@@ -138,7 +162,7 @@
+ 
+       <!-- ── Suggested Replies ── -->
+       <section id="suggestions-section" class="suggestions-section" hidden>
+-        <div class="section-title">ردود مقترحة</div>
++        <button id="btn-toggle-suggestions" class="suggestions-toggle" type="button" aria-expanded="true">ردود مقترحة</button>
+         <div id="suggestions-list" class="suggestions-list"></div>
+       </section>
+ 
+diff --git a/public/style.css b/public/style.css
+index 6e1ed45..b01be72 100644
+--- a/public/style.css
++++ b/public/style.css
+@@ -667,3 +667,113 @@ hr { border: none; border-top: 1px solid var(--border); }
+   animation: spin .6s linear infinite;
+ }
+ @keyframes spin { to { transform: rotate(360deg); } }
++
++/* ═══════════════════════════════════
++   REFRESH — more room for the conversation
++   ═══════════════════════════════════ */
++:root { --text-muted: #857564; --detail-w: 280px; }
++
++/* lists and chat must be able to shrink */
++.conv-list, .messages { min-height: 0; }
++.conv-panel { min-height: 0; }
++.messages { min-height: 120px; padding: 18px 16px; gap: 6px; }
++
++/* filters: one scrollable row */
++.filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 10px 12px; }
++.filter-btn { flex-shrink: 0; font-size: 12px; padding: 5px 12px; }
++.conv-item { margin: 4px 8px; border: 1px solid transparent; border-radius: var(--radius-md); }
++.conv-item.active { border-color: var(--beige-soft); }
++
++/* bubbles */
++.msg-bubble { white-space: normal; padding: 9px 13px 6px; border-radius: 16px; max-width: min(76%, 520px); }
++.msg-text { white-space: pre-wrap; unicode-bidi: plaintext; }
++.msg-row.out .msg-bubble { background: var(--beige-light); border-bottom-right-radius: 4px; }
++.msg-row.in .msg-bubble { background: var(--white); color: var(--text-primary); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
++.msg-row.in .msg-meta { color: var(--text-muted); }
++.day-separator { align-self: center; font-size: 11px; color: var(--text-muted); background: var(--white); border: 1px solid var(--border); border-radius: 20px; padding: 2px 12px; margin: 6px 0; }
++
++/* products */
++.products-section { padding: 8px 14px; max-height: 104px; overflow-y: auto; }
++.products-section-header { margin-bottom: 4px; }
++
++/* suggestions: tabs + one preview */
++.suggestions-section { padding: 6px 14px 8px; max-height: none; overflow: visible; }
++.suggestions-toggle { font-size: 12px; font-weight: 700; color: var(--text-mid); padding: 2px 0; }
++.suggestions-toggle::after { content: ' ▾'; }
++.suggestions-section.collapsed .suggestions-toggle::after { content: ' ◂'; }
++.suggestions-section.collapsed .suggestions-list { display: none; }
++.suggestions-list { margin-top: 6px; }
++.suggestion-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
++.suggestion-tab { flex-shrink: 0; font-size: 12px; padding: 4px 12px; border-radius: 20px; border: 1px solid var(--border); color: var(--text-mid); }
++.suggestion-tab.active { background: var(--brown-dark); border-color: var(--brown-dark); color: var(--white); }
++.suggestion-preview { display: flex; gap: 10px; align-items: flex-start; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 10px; }
++.suggestion-preview .suggestion-body-text { display: block; flex: 1; padding: 0; max-height: 84px; overflow-y: auto; }
++.suggestion-preview .suggestion-actions { flex-direction: column; }
++
++/* composer: one row */
++.composer-inner { flex-direction: row; align-items: flex-end; gap: 8px; }
++.reply-input { flex: 1; min-width: 0; min-height: 44px; max-height: 140px; resize: none; field-sizing: content; }
++.composer-actions { gap: 6px; }
++.composer-actions .text-btn { display: flex; flex-direction: column; align-items: center; font-size: 10.5px; }
++.composer-actions .text-btn svg { width: 18px; height: 18px; }
++.send-btn { height: 44px; }
++
++/* login */
++.login { position: fixed; inset: 0; z-index: 300; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 16px; }
++.login-card { width: 100%; max-width: 320px; display: flex; flex-direction: column; gap: 10px; background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: 28px 24px; }
++.login-card .empty-logo, .login-card h1 { align-self: center; }
++.login-card h1 { font-size: 18px; letter-spacing: 2px; }
++
++@media (max-width: 680px) {
++  .app { grid-template-rows: minmax(0, 1fr) var(--bottom-nav-h); }
++  .msg-bubble { max-width: 88%; }
++  .form-input, .reply-input, #search-input { font-size: 16px; }
++}
++.chat-header .back-btn { display: none; }
++.products-section { max-height: 132px; }
++@media (max-width: 680px) { .chat-header .back-btn { display: flex; } }
++
++/* ═══════════════════════════════════
++   DARK MODE
++   --white is the surface colour and --brown-dark the strong colour,
++   so primary buttons invert automatically.
++   ═══════════════════════════════════ */
++:root[data-theme="light"] { color-scheme: light; }
++:root[data-theme="dark"] {
++  color-scheme: dark;
++  --bg: #161311;
++  --white: #201C19;
++  --brown-dark: #EADDCB;
++  --brown-mid: #CBB59B;
++  --brown-accent: #D09A66;
++  --beige-light: #383029;
++  --beige-soft: #5E4D3E;
++  --text-primary: #F1E9E0;
++  --text-mid: #C9B9A6;
++  --text-muted: #9D8E7E;
++  --border: #39312A;
++  --danger: #FF8A7D;
++  --danger-light: #44211E;
++  --success: #6FD0A0;
++  --warn: #F0BE62;
++  --warn-light: #372B14;
++}
++[data-theme="dark"] .brand-logo { color: #201C19; }
++[data-theme="dark"] .conv-item.unread { background: #29221D; }
++[data-theme="dark"] .conv-item.active { background: var(--beige-light); }
++[data-theme="dark"] .demo-dot, [data-theme="dark"] .demo-notice { border-color: #6E5721; }
++[data-theme="dark"] .stage-badge.new,
++[data-theme="dark"] .stage-badge.waiting_reply,
++[data-theme="dark"] .stage-badge.order_confirmed { background: #173325; color: #7DD6A6; }
++[data-theme="dark"] .stage-badge.awaiting_customer { background: #152C42; color: #8CC4F5; }
++[data-theme="dark"] .stage-badge.chose_color,
++[data-theme="dark"] .tag.products { background: #2D2647; color: #BFB0F2; }
++[data-theme="dark"] .stage-badge.not_interested { background: #44211E; color: #FF9C91; }
++[data-theme="dark"] .stage-badge.follow_up,
++[data-theme="dark"] .tag.followup { background: #41290F; color: #FFB56B; }
++[data-theme="dark"] .tag.important { background: #3B330F; color: #F6D35B; }
++[data-theme="dark"] .followup-banner { background: var(--warn-light); border-color: #6E5721; color: #EBCF9C; }
++[data-theme="dark"] .note-item { background: #302912; border-color: #665619; color: #E8D9A8; }
++[data-theme="dark"] .note-item-time { color: #AC9C6E; }
++[data-theme="dark"] .spinner { border-color: rgba(0,0,0,.2); border-top-color: #201C19; }
++[data-theme="dark"] .modal-overlay { background: rgba(0,0,0,.65); }
+diff --git a/server/auth.js b/server/auth.js
+new file mode 100644
+index 0000000..c764e01
+--- /dev/null
++++ b/server/auth.js
+@@ -0,0 +1,86 @@
++import { createHmac, timingSafeEqual } from 'node:crypto';
++import { Router } from 'express';
++
++const COOKIE = 'kenze_session';
++const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
++const LOCK_MS = 15 * 60 * 1000;
++const MAX_FAILURES = 10;
++
++function safeEqual(a, b) {
++  const left = createHmac('sha256', 'compare').update(String(a)).digest();
++  const right = createHmac('sha256', 'compare').update(String(b)).digest();
++  return timingSafeEqual(left, right);
++}
++
++function readCookie(req, name) {
++  for (const part of String(req.headers.cookie || '').split(';')) {
++    const [key, ...rest] = part.trim().split('=');
++    if (key === name) return rest.join('=');
++  }
++  return '';
++}
++
++/** Single shared password. Changing APP_PASSWORD signs everyone out. */
++export function createAuth(config) {
++  const password = config.appPassword || '';
++  const enabled = Boolean(password);
++  const sign = (expires) => createHmac('sha256', password).update(`session:${expires}`).digest('hex');
++  const failures = new Map();
++
++  function isSignedIn(req) {
++    if (!enabled) return true;
++    const [expires, signature] = readCookie(req, COOKIE).split('.');
++    if (!expires || !signature || !(Number(expires) > Date.now())) return false;
++    return safeEqual(signature, sign(expires));
++  }
++
++  function setCookie(req, res, value, maxAgeMs) {
++    const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
++    res.set(
++      'Set-Cookie',
++      `${COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? '; Secure' : ''}`,
++    );
++  }
++
++  const router = Router();
++  router.use((req, res, next) => {
++    res.set('Cache-Control', 'no-store');
++    next();
++  });
++
++  router.get('/session', (req, res) => {
++    res.json({ required: enabled, signedIn: isSignedIn(req) });
++  });
++
++  router.post('/login', (req, res) => {
++    if (!enabled) return res.json({ ok: true });
++    const key = req.socket.remoteAddress || 'unknown';
++    const now = Date.now();
++    let entry = failures.get(key);
++    if (!entry || entry.until <= now) entry = { count: 0, until: now + LOCK_MS };
++    if (entry.count >= MAX_FAILURES) {
++      return res.status(429).json({ error: 'محاولات كتير. جرّبي بعد ربع ساعة.', code: 'TOO_MANY_ATTEMPTS' });
++    }
++    if (!safeEqual(req.body?.password ?? '', password)) {
++      entry.count += 1;
++      failures.set(key, entry);
++      return res.status(401).json({ error: 'كلمة السر غلط.', code: 'BAD_PASSWORD' });
++    }
++    failures.delete(key);
++    const expires = String(now + SESSION_MS);
++    setCookie(req, res, `${expires}.${sign(expires)}`, SESSION_MS);
++    res.json({ ok: true });
++  });
++
++  router.post('/logout', (req, res) => {
++    setCookie(req, res, '', 0);
++    res.json({ ok: true });
++  });
++
++  function requireAuth(req, res, next) {
++    if (isSignedIn(req)) return next();
++    res.status(401).json({ error: 'لازم تسجلي الدخول.', code: 'AUTH_REQUIRED' });
++  }
++
++  return { enabled, router, requireAuth };
++}
+diff --git a/server/config.js b/server/config.js
+index d2660ff..8078d9f 100644
+--- a/server/config.js
++++ b/server/config.js
+@@ -33,6 +33,7 @@ export function loadConfig() {
+     rootDir,
+     port: Number(process.env.PORT || 3000),
+     databasePath,
++    appPassword: process.env.APP_PASSWORD || '',
+     seedDemo: process.env.SEED_DEMO !== 'false',
+     messagingMode: process.env.MESSAGING_MODE || 'simulated',
+     appsScriptUrl: (process.env.APPS_SCRIPT_CATALOG_URL || '').trim(),
+diff --git a/server/index.js b/server/index.js
+index 39d60ca..8555b3b 100644
+--- a/server/index.js
++++ b/server/index.js
+@@ -1,6 +1,7 @@
+ import path from 'path';
+ import { fileURLToPath } from 'url';
+ import express from 'express';
++import { createAuth } from './auth.js';
+ import { loadConfig } from './config.js';
+ import { openDatabase } from './db.js';
+ import { ensureCatalog, getCatalogMeta } from './catalog/store.js';
+@@ -13,7 +14,9 @@ export function createApp({ db, config }) {
+   const app = express();
+   app.disable('x-powered-by');
+   app.use(express.json({ limit: '200kb' }));
+-  app.use('/api', createApiRouter({ db, config }));
++  const auth = createAuth(config);
++  app.use('/api/auth', auth.router);
++  app.use('/api', auth.requireAuth, createApiRouter({ db, config }));
+   app.use(express.static(path.join(config.rootDir || rootDir, 'public')));
+   app.use((req, res, next) => {
+     if (req.method !== 'GET' || req.path.startsWith('/api')) return next();
+@@ -40,10 +43,13 @@ export async function start() {
+   const meta = getCatalogMeta(db, config);
+   const app = createApp({ db, config });
+   const server = await new Promise((resolve) => {
+-    const listening = app.listen(config.port, () => resolve(listening));
++    // Without a password, only this computer may reach the app.
++    const host = config.appPassword ? undefined : '127.0.0.1';
++    const listening = app.listen(config.port, host, () => resolve(listening));
+   });
+   const address = server.address();
+   console.log(`KENZE assistant running at http://localhost:${address.port}`);
++  if (!config.appPassword) console.log('APP_PASSWORD is not set: no login, reachable from this computer only.');
+   console.log('Messaging mode: simulated. Messages are NOT delivered through Facebook.');
+   console.log(`Catalog source: ${meta.source || 'empty'}${meta.demo ? ' (demo data)' : ''}`);
+   return { server, db, config };
+diff --git a/server/tests/phase1.test.js b/server/tests/phase1.test.js
+index d4ad71f..9f17305 100644
+--- a/server/tests/phase1.test.js
++++ b/server/tests/phase1.test.js
+@@ -17,7 +17,7 @@ import { createSimulatedConversation, getConversationDetail } from '../services/
+ // ─── helpers ───────────────────────────────────────────────────────────────
+ 
+ function cfg() {
+-  return { ...loadConfig(), databasePath: ':memory:', seedDemo: false };
++  return { ...loadConfig(), databasePath: ':memory:', seedDemo: false, appPassword: '' };
+ }
+ 
+ function freshDb(config) {
+@@ -308,7 +308,7 @@ describe('Phase 1 — Foundation & Reply Assistant', () => {
+ 
+     test('search by name narrows results', async () => {
+       const { app } = await appWithDb();
+-      const { body } = await req(app, 'GET', '/conversations?q=نور');
++      const { body } = await req(app, 'GET', `/conversations?q=${encodeURIComponent('نور')}`);
+       assert.ok(body.conversations.length >= 1);
+       assert.ok(body.conversations.every((c) => c.customerName.includes('نور')));
+     });
+@@ -318,3 +318,36 @@ describe('Phase 1 — Foundation & Reply Assistant', () => {
+ 
+ // ─── result summary ────────────────────────────────────────────────────────
+ // node:test prints its own summary; nothing extra needed.
++
++describe('Login', () => {
++  async function serve() {
++    const config = { ...cfg(), appPassword: 'test-password' };
++    const db = freshDb(config);
++    await ensureCatalog(db, config);
++    const server = createApp({ db, config }).listen(0, '127.0.0.1');
++    await new Promise((resolve) => server.once('listening', resolve));
++    return { server, base: `http://127.0.0.1:${server.address().port}/api` };
++  }
++  const login = (base, password) => fetch(`${base}/auth/login`, {
++    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }),
++  });
++
++  test('API is closed without a session and open after login', async (t) => {
++    const { server, base } = await serve();
++    t.after(() => server.close());
++    assert.equal((await fetch(`${base}/conversations`)).status, 401);
++    assert.equal((await login(base, 'wrong')).status, 401);
++    const ok = await login(base, 'test-password');
++    const cookie = ok.headers.get('set-cookie').split(';')[0];
++    assert.equal((await fetch(`${base}/conversations`, { headers: { cookie } })).status, 200);
++    const forged = 'kenze_session=9999999999999.abc';
++    assert.equal((await fetch(`${base}/conversations`, { headers: { cookie: forged } })).status, 401);
++  });
++
++  test('repeated wrong passwords are blocked', async (t) => {
++    const { server, base } = await serve();
++    t.after(() => server.close());
++    for (let i = 0; i < 10; i += 1) await login(base, 'wrong');
++    assert.equal((await login(base, 'test-password')).status, 429);
++  });
++});

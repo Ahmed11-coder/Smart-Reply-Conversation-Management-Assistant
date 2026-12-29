@@ -16,6 +16,7 @@ async function api(method, path, body) {
   if (body !== undefined) opts.body = JSON.stringify(body);
   const res = await fetch(`/api${path}`, opts);
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) showLogin();
   if (!res.ok) throw Object.assign(new Error(data.error || 'خطأ من الخادم'), { code: data.code, status: res.status });
   return data;
 }
@@ -38,6 +39,8 @@ const state = {
   query: '',
   templates: [],
   catalogMeta: null,
+  suggestionKind: null,
+  suggestionsOpen: window.innerWidth > 680,
   pendingSend: false,      // guard against double-send
   mobilePanel: 'inbox',   // 'inbox' | 'chat' | 'detail'
 };
@@ -271,7 +274,7 @@ function renderConvDetail(data) {
   renderProducts(products, warnings);
 
   // suggestions
-  renderSuggestions(suggestions, warnings);
+  renderSuggestions(suggestions);
 
   // follow-up banner
   renderFollowupBanner(followUp, products);
@@ -292,7 +295,13 @@ function renderMessages(messages) {
     els.messages.innerHTML = `<div class="muted-text" style="text-align:center;margin-top:40px">لا توجد رسائل بعد</div>`;
     return;
   }
-  els.messages.innerHTML = messages.map(msgHtml).join('');
+  let lastDay = '';
+  els.messages.innerHTML = messages.map((msg) => {
+    const day = new Date(msg.createdAt).toLocaleDateString('ar-EG', { day: 'numeric', month: 'long' });
+    const separator = day === lastDay ? '' : `<div class="day-separator">${day}</div>`;
+    lastDay = day;
+    return separator + msgHtml(msg);
+  }).join('');
 }
 
 function msgHtml(msg) {
@@ -305,9 +314,9 @@ function msgHtml(msg) {
   return `
     <div class="msg-row ${esc(dir)}">
       <div class="msg-bubble">
-        ${esc(msg.body)}
+        <div class="msg-text" dir="auto">${esc(msg.body)}</div>
         <div class="msg-meta">
-          <span>${fullTime(msg.createdAt)}</span>
+          <span>${new Date(msg.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
           ${statusIcon ? `<span class="msg-status-icon">${statusIcon}</span>` : ''}
         </div>
         ${simulatedLabel}
@@ -377,52 +386,36 @@ async function removeProduct(code) {
 // Suggested Replies
 // ═══════════════════════════════════════════════
 
-function renderSuggestions(suggestions, warnings) {
+function renderSuggestions(suggestions) {
   if (!suggestions || !suggestions.length) {
     els.suggestionsSection.hidden = true;
     return;
   }
   els.suggestionsSection.hidden = false;
-  els.suggestionsList.innerHTML = suggestions.map((s, i) => suggestionCardHtml(s, i)).join('');
-
-  // Expand first card automatically
-  const first = els.suggestionsList.querySelector('.suggestion-card');
-  if (first) first.classList.add('expanded', 'preferred');
-
-  // Wire up events
-  els.suggestionsList.querySelectorAll('.suggestion-header').forEach((header) => {
-    header.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return; // let button handle
-      header.closest('.suggestion-card').classList.toggle('expanded');
-    });
-  });
-  els.suggestionsList.querySelectorAll('.btn-suggestion-send').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const body = btn.dataset.body;
-      await sendMessage(body);
-    });
-  });
-  els.suggestionsList.querySelectorAll('.btn-suggestion-edit').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openEditReplyModal(btn.dataset.body);
-    });
-  });
-}
-
-function suggestionCardHtml(s, index) {
-  return `
-    <div class="suggestion-card" data-kind="${esc(s.kind)}">
-      <div class="suggestion-header">
-        <span class="suggestion-title">${esc(s.title)}</span>
-        <div class="suggestion-actions">
-          <button class="btn-suggestion-edit" data-body="${esc(s.body)}"
-                  aria-label="تعديل الرد">تعديل</button>
-          <button class="btn-suggestion-send" data-body="${esc(s.body)}"
-                  aria-label="إرسال الرد">إرسال</button>
-        </div>
+  const selected = suggestions.find((s) => s.kind === state.suggestionKind) || suggestions[0];
+  els.suggestionsList.innerHTML = `
+    <div class="suggestion-tabs">
+      ${suggestions.map((s) => `<button class="suggestion-tab ${s === selected ? 'active' : ''}"
+        data-kind="${esc(s.kind)}" aria-pressed="${s === selected}">${esc(s.title)}</button>`).join('')}
+    </div>
+    <div class="suggestion-preview">
+      <div class="suggestion-body-text" dir="auto">${esc(selected.body)}</div>
+      <div class="suggestion-actions">
+        <button class="btn-suggestion-send">إرسال</button>
+        <button class="btn-suggestion-edit">تعديل</button>
       </div>
-      <div class="suggestion-body-text">${esc(s.body)}</div>
     </div>`;
+
+  els.suggestionsList.querySelectorAll('.suggestion-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      state.suggestionKind = tab.dataset.kind;
+      renderSuggestions(suggestions);
+    });
+  });
+  els.suggestionsList.querySelector('.btn-suggestion-send')
+    .addEventListener('click', () => sendMessage(selected.body));
+  els.suggestionsList.querySelector('.btn-suggestion-edit')
+    .addEventListener('click', () => openEditReplyModal(selected.body));
 }
 
 // ═══════════════════════════════════════════════
@@ -943,6 +936,7 @@ async function loadStatus() {
 // ═══════════════════════════════════════════════
 
 setInterval(() => {
+  if (!$('login').hidden) return;
   loadConversations();
   if (state.activeId) {
     refreshDetail(state.activeId).then(() => {
@@ -971,11 +965,63 @@ function esc(str) {
 // Bootstrap
 // ═══════════════════════════════════════════════
 
+function showLogin() {
+  $('login').hidden = false;
+  $('app').inert = true;
+  $('bottom-nav').inert = true;
+}
+
+$('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = $('login-error');
+  errEl.hidden = true;
+  try {
+    await POST('/auth/login', { password: $('login-password').value });
+    location.reload();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.hidden = false;
+  }
+});
+
+$('btn-logout').addEventListener('click', async () => {
+  await POST('/auth/logout', {});
+  location.reload();
+});
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#161311' : '#1E1A17';
+  $('btn-theme').setAttribute('aria-pressed', String(theme === 'dark'));
+}
+
+setTheme(document.documentElement.dataset.theme);
+$('btn-theme').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  setTheme(next);
+  try { localStorage.setItem('theme', next); } catch {}
+});
+
+function applySuggestionsOpen() {
+  els.suggestionsSection.classList.toggle('collapsed', !state.suggestionsOpen);
+  $('btn-toggle-suggestions').setAttribute('aria-expanded', String(state.suggestionsOpen));
+}
+
+$('btn-toggle-suggestions').addEventListener('click', () => {
+  state.suggestionsOpen = !state.suggestionsOpen;
+  applySuggestionsOpen();
+});
+
 async function init() {
   // Start on mobile with inbox panel
   if (window.innerWidth <= 680) {
     switchMobilePanel('inbox');
   }
+  applySuggestionsOpen();
+
+  const session = await GET('/auth/session').catch(() => null);
+  if (session && !session.signedIn) return showLogin();
+  $('btn-logout').hidden = !session?.required;
 
   await Promise.all([
     loadConversations(),

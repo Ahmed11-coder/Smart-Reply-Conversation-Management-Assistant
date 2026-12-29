@@ -33,6 +33,7 @@ export function loadConfig() {
     rootDir,
     port: Number(process.env.PORT || 3000),
     databasePath,
+    appPassword: process.env.APP_PASSWORD || '',
     seedDemo: process.env.SEED_DEMO !== 'false',
     messagingMode: process.env.MESSAGING_MODE || 'simulated',
     appsScriptUrl: (process.env.APPS_SCRIPT_CATALOG_URL || '').trim(),

@@ -667,3 +667,113 @@ hr { border: none; border-top: 1px solid var(--border); }
   animation: spin .6s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ═══════════════════════════════════
+   REFRESH — more room for the conversation
+   ═══════════════════════════════════ */
+:root { --text-muted: #857564; --detail-w: 280px; }
+
+/* lists and chat must be able to shrink */
+.conv-list, .messages { min-height: 0; }
+.conv-panel { min-height: 0; }
+.messages { min-height: 120px; padding: 18px 16px; gap: 6px; }
+
+/* filters: one scrollable row */
+.filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 10px 12px; }
+.filter-btn { flex-shrink: 0; font-size: 12px; padding: 5px 12px; }
+.conv-item { margin: 4px 8px; border: 1px solid transparent; border-radius: var(--radius-md); }
+.conv-item.active { border-color: var(--beige-soft); }
+
+/* bubbles */
+.msg-bubble { white-space: normal; padding: 9px 13px 6px; border-radius: 16px; max-width: min(76%, 520px); }
+.msg-text { white-space: pre-wrap; unicode-bidi: plaintext; }
+.msg-row.out .msg-bubble { background: var(--beige-light); border-bottom-right-radius: 4px; }
+.msg-row.in .msg-bubble { background: var(--white); color: var(--text-primary); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.msg-row.in .msg-meta { color: var(--text-muted); }
+.day-separator { align-self: center; font-size: 11px; color: var(--text-muted); background: var(--white); border: 1px solid var(--border); border-radius: 20px; padding: 2px 12px; margin: 6px 0; }
+
+/* products */
+.products-section { padding: 8px 14px; max-height: 104px; overflow-y: auto; }
+.products-section-header { margin-bottom: 4px; }
+
+/* suggestions: tabs + one preview */
+.suggestions-section { padding: 6px 14px 8px; max-height: none; overflow: visible; }
+.suggestions-toggle { font-size: 12px; font-weight: 700; color: var(--text-mid); padding: 2px 0; }
+.suggestions-toggle::after { content: ' ▾'; }
+.suggestions-section.collapsed .suggestions-toggle::after { content: ' ◂'; }
+.suggestions-section.collapsed .suggestions-list { display: none; }
+.suggestions-list { margin-top: 6px; }
+.suggestion-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.suggestion-tab { flex-shrink: 0; font-size: 12px; padding: 4px 12px; border-radius: 20px; border: 1px solid var(--border); color: var(--text-mid); }
+.suggestion-tab.active { background: var(--brown-dark); border-color: var(--brown-dark); color: var(--white); }
+.suggestion-preview { display: flex; gap: 10px; align-items: flex-start; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 10px; }
+.suggestion-preview .suggestion-body-text { display: block; flex: 1; padding: 0; max-height: 84px; overflow-y: auto; }
+.suggestion-preview .suggestion-actions { flex-direction: column; }
+
+/* composer: one row */
+.composer-inner { flex-direction: row; align-items: flex-end; gap: 8px; }
+.reply-input { flex: 1; min-width: 0; min-height: 44px; max-height: 140px; resize: none; field-sizing: content; }
+.composer-actions { gap: 6px; }
+.composer-actions .text-btn { display: flex; flex-direction: column; align-items: center; font-size: 10.5px; }
+.composer-actions .text-btn svg { width: 18px; height: 18px; }
+.send-btn { height: 44px; }
+
+/* login */
+.login { position: fixed; inset: 0; z-index: 300; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.login-card { width: 100%; max-width: 320px; display: flex; flex-direction: column; gap: 10px; background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: 28px 24px; }
+.login-card .empty-logo, .login-card h1 { align-self: center; }
+.login-card h1 { font-size: 18px; letter-spacing: 2px; }
+
+@media (max-width: 680px) {
+  .app { grid-template-rows: minmax(0, 1fr) var(--bottom-nav-h); }
+  .msg-bubble { max-width: 88%; }
+  .form-input, .reply-input, #search-input { font-size: 16px; }
+}
+.chat-header .back-btn { display: none; }
+.products-section { max-height: 132px; }
+@media (max-width: 680px) { .chat-header .back-btn { display: flex; } }
+
+/* ═══════════════════════════════════
+   DARK MODE
+   --white is the surface colour and --brown-dark the strong colour,
+   so primary buttons invert automatically.
+   ═══════════════════════════════════ */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161311;
+  --white: #201C19;
+  --brown-dark: #EADDCB;
+  --brown-mid: #CBB59B;
+  --brown-accent: #D09A66;
+  --beige-light: #383029;
+  --beige-soft: #5E4D3E;
+  --text-primary: #F1E9E0;
+  --text-mid: #C9B9A6;
+  --text-muted: #9D8E7E;
+  --border: #39312A;
+  --danger: #FF8A7D;
+  --danger-light: #44211E;
+  --success: #6FD0A0;
+  --warn: #F0BE62;
+  --warn-light: #372B14;
+}
+[data-theme="dark"] .brand-logo { color: #201C19; }
+[data-theme="dark"] .conv-item.unread { background: #29221D; }
+[data-theme="dark"] .conv-item.active { background: var(--beige-light); }
+[data-theme="dark"] .demo-dot, [data-theme="dark"] .demo-notice { border-color: #6E5721; }
+[data-theme="dark"] .stage-badge.new,
+[data-theme="dark"] .stage-badge.waiting_reply,
+[data-theme="dark"] .stage-badge.order_confirmed { background: #173325; color: #7DD6A6; }
+[data-theme="dark"] .stage-badge.awaiting_customer { background: #152C42; color: #8CC4F5; }
+[data-theme="dark"] .stage-badge.chose_color,
+[data-theme="dark"] .tag.products { background: #2D2647; color: #BFB0F2; }
+[data-theme="dark"] .stage-badge.not_interested { background: #44211E; color: #FF9C91; }
+[data-theme="dark"] .stage-badge.follow_up,
+[data-theme="dark"] .tag.followup { background: #41290F; color: #FFB56B; }
+[data-theme="dark"] .tag.important { background: #3B330F; color: #F6D35B; }
+[data-theme="dark"] .followup-banner { background: var(--warn-light); border-color: #6E5721; color: #EBCF9C; }
+[data-theme="dark"] .note-item { background: #302912; border-color: #665619; color: #E8D9A8; }
+[data-theme="dark"] .note-item-time { color: #AC9C6E; }
+[data-theme="dark"] .spinner { border-color: rgba(0,0,0,.2); border-top-color: #201C19; }
+[data-theme="dark"] .modal-overlay { background: rgba(0,0,0,.65); }

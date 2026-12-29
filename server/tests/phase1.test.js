@@ -17,7 +17,7 @@ import { createSimulatedConversation, getConversationDetail } from '../services/
 // ─── helpers ───────────────────────────────────────────────────────────────
 
 function cfg() {
-  return { ...loadConfig(), databasePath: ':memory:', seedDemo: false };
+  return { ...loadConfig(), databasePath: ':memory:', seedDemo: false, appPassword: '' };
 }
 
 function freshDb(config) {
@@ -308,7 +308,7 @@ describe('Phase 1 — Foundation & Reply Assistant', () => {
 
     test('search by name narrows results', async () => {
       const { app } = await appWithDb();
-      const { body } = await req(app, 'GET', '/conversations?q=نور');
+      const { body } = await req(app, 'GET', `/conversations?q=${encodeURIComponent('نور')}`);
       assert.ok(body.conversations.length >= 1);
       assert.ok(body.conversations.every((c) => c.customerName.includes('نور')));
     });
@@ -318,3 +318,36 @@ describe('Phase 1 — Foundation & Reply Assistant', () => {
 
 // ─── result summary ────────────────────────────────────────────────────────
 // node:test prints its own summary; nothing extra needed.
+
+describe('Login', () => {
+  async function serve() {
+    const config = { ...cfg(), appPassword: 'test-password' };
+    const db = freshDb(config);
+    await ensureCatalog(db, config);
+    const server = createApp({ db, config }).listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    return { server, base: `http://127.0.0.1:${server.address().port}/api` };
+  }
+  const login = (base, password) => fetch(`${base}/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }),
+  });
+
+  test('API is closed without a session and open after login', async (t) => {
+    const { server, base } = await serve();
+    t.after(() => server.close());
+    assert.equal((await fetch(`${base}/conversations`)).status, 401);
+    assert.equal((await login(base, 'wrong')).status, 401);
+    const ok = await login(base, 'test-password');
+    const cookie = ok.headers.get('set-cookie').split(';')[0];
+    assert.equal((await fetch(`${base}/conversations`, { headers: { cookie } })).status, 200);
+    const forged = 'kenze_session=9999999999999.abc';
+    assert.equal((await fetch(`${base}/conversations`, { headers: { cookie: forged } })).status, 401);
+  });
+
+  test('repeated wrong passwords are blocked', async (t) => {
+    const { server, base } = await serve();
+    t.after(() => server.close());
+    for (let i = 0; i < 10; i += 1) await login(base, 'wrong');
+    assert.equal((await login(base, 'test-password')).status, 429);
+  });
+});

@@ -1,6 +1,7 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
+import { createAuth } from './auth.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
 import { ensureCatalog, getCatalogMeta } from './catalog/store.js';
@@ -13,7 +14,9 @@ export function createApp({ db, config }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '200kb' }));
-  app.use('/api', createApiRouter({ db, config }));
+  const auth = createAuth(config);
+  app.use('/api/auth', auth.router);
+  app.use('/api', auth.requireAuth, createApiRouter({ db, config }));
   app.use(express.static(path.join(config.rootDir || rootDir, 'public')));
   app.use((req, res, next) => {
     if (req.method !== 'GET' || req.path.startsWith('/api')) return next();
@@ -40,10 +43,13 @@ export async function start() {
   const meta = getCatalogMeta(db, config);
   const app = createApp({ db, config });
   const server = await new Promise((resolve) => {
-    const listening = app.listen(config.port, () => resolve(listening));
+    // Without a password, only this computer may reach the app.
+    const host = config.appPassword ? undefined : '127.0.0.1';
+    const listening = app.listen(config.port, host, () => resolve(listening));
   });
   const address = server.address();
   console.log(`KENZE assistant running at http://localhost:${address.port}`);
+  if (!config.appPassword) console.log('APP_PASSWORD is not set: no login, reachable from this computer only.');
   console.log('Messaging mode: simulated. Messages are NOT delivered through Facebook.');
   console.log(`Catalog source: ${meta.source || 'empty'}${meta.demo ? ' (demo data)' : ''}`);
   return { server, db, config };
