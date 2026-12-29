@@ -1,0 +1,18 @@
+{
+  "name": "kenze-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KENZE smart reply and conversation workspace",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning server/tests/phase1.test.js"
+  },
+  "dependencies": {
+    "express": "^4.22.3"
+  }
+}
