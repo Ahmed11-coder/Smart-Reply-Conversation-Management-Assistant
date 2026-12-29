@@ -21,28 +21,29 @@ async function api(method, path, body) {
   return data;
 }
 
-const GET  = (path)        => api('GET',    path);
-const POST = (path, body)  => api('POST',   path, body);
-const PATCH= (path, body)  => api('PATCH',  path, body);
-const DEL  = (path)        => api('DELETE', path);
+const GET  = (path)       => api('GET',    path);
+const POST = (path, body) => api('POST',   path, body);
+const PATCH= (path, body) => api('PATCH',  path, body);
+const DEL  = (path)       => api('DELETE', path);
 
 // ═══════════════════════════════════════════════
 // App State
 // ═══════════════════════════════════════════════
 
 const state = {
-  conversations: [],       // list items
+  conversations: [],
   unreadCount: 0,
-  activeId: null,          // currently open conversation id
-  detail: null,            // full detail object for active conv
+  activeId: null,
+  detail: null,
   filter: 'all',
   query: '',
   templates: [],
   catalogMeta: null,
   suggestionKind: null,
   suggestionsOpen: window.innerWidth > 680,
-  pendingSend: false,      // guard against double-send
-  mobilePanel: 'inbox',   // 'inbox' | 'chat' | 'detail'
+  pendingSend: false,
+  mobilePanel: 'inbox',
+  noteFor: null,
 };
 
 // ═══════════════════════════════════════════════
@@ -90,6 +91,24 @@ const els = {
   notesList:         $('notes-list'),
   toast:             $('toast'),
 };
+
+// ═══════════════════════════════════════════════
+// Avatar color helper
+// ═══════════════════════════════════════════════
+
+const AVATAR_COLORS = [
+  '#c4915a', '#5ba4cf', '#9b7fd4', '#4caf70',
+  '#e57373', '#d4a94a', '#78c8b4', '#e8956d',
+];
+
+function avatarColor(name) {
+  if (!name) return AVATAR_COLORS[0];
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length];
+}
 
 // ═══════════════════════════════════════════════
 // Toast
@@ -172,15 +191,16 @@ function renderConvList() {
   }
   els.convList.innerHTML = convs.map(convItemHtml).join('');
   els.convList.querySelectorAll('.conv-item').forEach((item) => {
-    item.addEventListener('click', () => {
-      openConversation(item.dataset.id);
-    });
+    item.addEventListener('click', () => openConversation(item.dataset.id));
   });
 }
 
 function convItemHtml(conv) {
-  const initials = (conv.customerName || '؟').slice(0, 1);
+  const name     = conv.customerName || '؟';
+  const initial  = name.slice(0, 1);
+  const bgColor  = avatarColor(name);
   const isActive = conv.id === state.activeId;
+
   const classes = [
     'conv-item',
     isActive ? 'active' : '',
@@ -190,19 +210,19 @@ function convItemHtml(conv) {
 
   const tags = [];
   if (conv.followUp?.eligible) tags.push(`<span class="tag followup">متابعة</span>`);
-  if (conv.important)           tags.push(`<span class="tag important">⭐ مهم</span>`);
+  if (conv.important)           tags.push(`<span class="tag important">⭐</span>`);
   if (conv.productCount > 0)    tags.push(`<span class="tag products">${conv.productCount} منتج</span>`);
 
   const unreadDot = conv.unread ? `<div class="unread-dot"></div>` : '';
-  const avatarClass = conv.important ? 'conv-avatar important' : 'conv-avatar';
 
   return `
     <div class="${classes}" data-id="${esc(conv.id)}" role="listitem" tabindex="0"
-         aria-label="${esc(conv.customerName)}، ${stageLabel(conv.stage)}">
-      <div class="${avatarClass}">${esc(initials)}</div>
+         aria-label="${esc(name)}، ${stageLabel(conv.stage)}">
+      <div class="conv-avatar${conv.important ? ' important' : ''}"
+           style="background:${esc(bgColor)}">${esc(initial)}</div>
       <div class="conv-info">
         <div class="conv-name-row">
-          <span class="conv-name">${esc(conv.customerName)}</span>
+          <span class="conv-name">${esc(name)}</span>
           <span class="conv-time">${relativeTime(conv.lastMessageAt)}</span>
         </div>
         <div class="conv-preview">${esc(conv.lastMessagePreview || '—')}</div>
@@ -217,7 +237,7 @@ function convItemHtml(conv) {
 
 function updateBadges() {
   const n = state.unreadCount;
-  els.badgeAll.textContent = n > 0 ? String(n) : '';
+  els.badgeAll.textContent    = n > 0 ? String(n) : '';
   els.badgeUnread.textContent = n > 0 ? String(n) : '';
   if (n > 0) {
     els.mobileUnreadBadge.textContent = n > 99 ? '99+' : String(n);
@@ -234,16 +254,14 @@ function updateBadges() {
 async function openConversation(id) {
   state.activeId = id;
   els.emptyState.hidden = true;
-  els.convPanel.hidden = false;
-  renderConvList(); // highlight active
+  els.convPanel.hidden  = false;
+  renderConvList();
 
-  // mark read immediately (optimistic)
   PATCH(`/conversations/${id}`, { markRead: true }).catch(() => {});
 
   await refreshDetail(id);
   scrollMessagesToBottom();
 
-  // On mobile, switch to chat panel
   if (window.innerWidth <= 680) switchMobilePanel('chat');
   els.mobileChatBtn.disabled = false;
 }
@@ -263,26 +281,24 @@ function renderConvDetail(data) {
 
   // header
   els.chatName.textContent = conv.customerName;
+  const avatarEl = $('chat-avatar');
+  avatarEl.textContent  = (conv.customerName || '؟').slice(0, 1);
+  avatarEl.style.background = avatarColor(conv.customerName || '');
+
+  if (state.noteFor !== conv.id) {
+    $('side-note-input').value = '';
+    state.noteFor = conv.id;
+  }
+
   els.chatStageBadge.textContent = stageLabel(conv.stage);
-  els.chatStageBadge.className = `stage-badge ${conv.stage}`;
-  els.chatLastTime.textContent = conv.lastMessageAt ? relativeTime(conv.lastMessageAt) : '';
+  els.chatStageBadge.className   = `stage-badge ${conv.stage}`;
+  els.chatLastTime.textContent   = conv.lastMessageAt ? relativeTime(conv.lastMessageAt) : '';
 
-  // messages
   renderMessages(messages);
-
-  // products
   renderProducts(products, warnings);
-
-  // suggestions
   renderSuggestions(suggestions);
-
-  // follow-up banner
   renderFollowupBanner(followUp, products);
-
-  // notes
   renderNotes(notes);
-
-  // mark active in sidebar
   renderConvList();
 }
 
@@ -305,9 +321,9 @@ function renderMessages(messages) {
 }
 
 function msgHtml(msg) {
-  const dir = msg.direction; // 'in' | 'out'
+  const dir         = msg.direction; // 'in' | 'out'
   const isSimulated = msg.adapter === 'simulated' && dir === 'out';
-  const statusIcon = dir === 'out' ? (isSimulated ? '✓' : '✓✓') : '';
+  const statusIcon  = dir === 'out' ? (isSimulated ? '✓' : '✓✓') : '';
   const simulatedLabel = isSimulated
     ? `<div class="msg-simulated-label">تجريبي — لم يُرسل لفيسبوك</div>` : '';
 
@@ -334,31 +350,35 @@ function scrollMessagesToBottom() {
 // Products
 // ═══════════════════════════════════════════════
 
+const SWATCHES = {
+  'أسود': '#111111', 'أبيض': '#f7f5f0', 'بيج': '#d8c3a5', 'كافيه': '#6f4e37', 'زيتي': '#5b5f36',
+  'موف':  '#8e6c88', 'كحلي': '#1f2a44', 'بينك': '#e8a0b0', 'سكري': '#f1e6cf', 'بني': '#5c3a21',
+  'نبيتي':'#6d1f2c', 'جملي': '#c19a6b', 'رمادي': '#8d8d8d',
+};
+
 function renderProducts(products, warnings) {
-  if (!products || products.length === 0) {
+  // Left panel product cards (desktop)
+  renderProductCards(products || []);
+
+  // Inline chips (tablet / mobile)
+  const hasWarnings = Boolean(warnings?.length);
+  els.productSection.classList.toggle('has-warnings', hasWarnings);
+  els.productWarnings.innerHTML = (warnings || [])
+    .map((w) => `<div class="warn-line">${esc(w)}</div>`).join('');
+
+  if ((!products || products.length === 0) && !hasWarnings) {
     els.productSection.hidden = true;
     return;
   }
   els.productSection.hidden = false;
-  els.productsList.innerHTML = products.map(productChipHtml).join('');
+  els.productsList.innerHTML = (products || []).map(productChipHtml).join('');
   els.productsList.querySelectorAll('.product-chip-remove').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      await removeProduct(btn.dataset.code);
-    });
+    btn.addEventListener('click', async () => removeProduct(btn.dataset.code));
   });
-
-  // warnings
-  const allWarnings = warnings || [];
-  if (allWarnings.length) {
-    els.productWarnings.innerHTML = allWarnings
-      .map((w) => `<div class="warn-line">${esc(w)}</div>`).join('');
-  } else {
-    els.productWarnings.innerHTML = '';
-  }
 }
 
 function productChipHtml(product) {
-  const colorCount = (product.colors || []).filter((c) => c.sellable).length;
+  const colorCount  = (product.colors || []).filter((c) => c.sellable).length;
   const unavailable = !product.active || !product.found || colorCount === 0;
   return `
     <div class="product-chip ${unavailable ? 'unavailable' : ''}"
@@ -368,6 +388,54 @@ function productChipHtml(product) {
       <button class="product-chip-remove" data-code="${esc(product.code)}"
               aria-label="إزالة ${esc(product.code)}">✕</button>
     </div>`;
+}
+
+function productCardHtml(product) {
+  const colors  = product.colors || [];
+  const inStock = product.found && product.active && colors.some((c) => c.sellable);
+  const image   = product.imageUrl
+    ? `<img class="product-image" src="${esc(product.imageUrl)}" alt="${esc(product.name)}" loading="lazy" />`
+    : `<div class="product-image placeholder">${esc(product.code)}</div>`;
+
+  return `
+    <article class="product-card">
+      ${image}
+      <div class="product-card-info">
+        <div class="product-card-top">
+          <span class="product-card-code">${esc(product.code)}</span>
+          <button class="product-chip-remove" data-code="${esc(product.code)}"
+                  aria-label="إزالة ${esc(product.code)}">✕</button>
+        </div>
+        <div class="product-card-name">${esc(product.name || product.code)}</div>
+        <div class="product-card-price">
+          ${product.price == null
+            ? '<span class="muted-text">السعر غير مسجل</span>'
+            : `${Number(product.price).toLocaleString('en-US')} جنيه`}
+        </div>
+        <div class="swatches">
+          ${colors.map((c) => {
+            const label = `${esc(c.name)}${c.sellable ? '' : ' (خلصان)'}`;
+            if (SWATCHES[c.name]) {
+              return `<span class="swatch ${c.sellable ? '' : 'out'}"
+                           style="background:${SWATCHES[c.name]}"
+                           title="${label}" role="img" aria-label="${label}"></span>`;
+            }
+            return `<span class="tag" title="${label}">${esc(c.name)}</span>`;
+          }).join('')}
+        </div>
+        <div class="stock ${inStock ? 'in' : 'out'}">${inStock ? 'متوفر' : 'غير متوفر'}</div>
+      </div>
+    </article>`;
+}
+
+function renderProductCards(products) {
+  const section = $('side-products');
+  section.hidden = !products.length;
+  const list = $('side-products-list');
+  list.innerHTML = products.map(productCardHtml).join('');
+  list.querySelectorAll('.product-chip-remove').forEach((btn) => {
+    btn.addEventListener('click', () => removeProduct(btn.dataset.code));
+  });
 }
 
 async function removeProduct(code) {
@@ -393,10 +461,13 @@ function renderSuggestions(suggestions) {
   }
   els.suggestionsSection.hidden = false;
   const selected = suggestions.find((s) => s.kind === state.suggestionKind) || suggestions[0];
+
   els.suggestionsList.innerHTML = `
     <div class="suggestion-tabs">
-      ${suggestions.map((s) => `<button class="suggestion-tab ${s === selected ? 'active' : ''}"
-        data-kind="${esc(s.kind)}" aria-pressed="${s === selected}">${esc(s.title)}</button>`).join('')}
+      ${suggestions.map((s) => `
+        <button class="suggestion-tab ${s === selected ? 'active' : ''}"
+                data-kind="${esc(s.kind)}"
+                aria-pressed="${s === selected}">${esc(s.title)}</button>`).join('')}
     </div>
     <div class="suggestion-preview">
       <div class="suggestion-body-text" dir="auto">${esc(selected.body)}</div>
@@ -422,12 +493,12 @@ function renderSuggestions(suggestions) {
 // Follow-up Banner
 // ═══════════════════════════════════════════════
 
-function renderFollowupBanner(followUp, products) {
+function renderFollowupBanner(followUp) {
   if (!followUp?.eligible) {
     els.followupBanner.hidden = true;
     return;
   }
-  const bucket = followUp.bucket === '24h' ? '24 ساعة' : '6 ساعات';
+  const bucket  = followUp.bucket === '24h' ? '24 ساعة' : '6 ساعات';
   const outside = followUp.outsideWindow ? ' (خارج نافذة ماسنجر 24 ساعة)' : '';
   els.followupBannerText.textContent = `مرّت ${bucket} من غير رد${outside}`;
   els.followupBanner.hidden = false;
@@ -438,9 +509,8 @@ function renderFollowupBanner(followUp, products) {
 // ═══════════════════════════════════════════════
 
 function renderNotes(notes) {
-  els.notesSection.hidden = !notes || notes.length === 0;
-  if (!notes || notes.length === 0) return;
-  els.notesList.innerHTML = notes.map((note) => `
+  els.notesSection.hidden = false;
+  els.notesList.innerHTML = (notes || []).map((note) => `
     <div class="note-item">
       <div>${esc(note.body)}</div>
       <div class="note-item-time">${fullTime(note.createdAt)}</div>
@@ -466,10 +536,9 @@ async function sendMessage(body) {
     state.detail = data.detail;
     renderConvDetail(data.detail);
     scrollMessagesToBottom();
-    // clear composer if it was custom text
     if (els.replyInput.value.trim() === text) els.replyInput.value = '';
     toast('تم الإرسال (تجريبي)', 'success');
-    loadConversations(); // refresh list
+    loadConversations();
   } catch (err) {
     toast(err.message || 'تعذّر الإرسال', 'error');
   } finally {
@@ -496,14 +565,14 @@ async function loadCatalogMeta() {
 function renderCatalogStatus() {
   const meta = state.catalogMeta;
   if (!meta) return;
-  const demo = meta.demo ? ' (بيانات تجريبية)' : '';
+  const demo   = meta.demo ? ' (تجريبي)' : '';
   const synced = meta.syncedAt ? `آخر تحديث: ${relativeTime(meta.syncedAt)}` : 'لم يتزامن بعد';
   els.catalogStatus.textContent = `${meta.productCount || 0} منتج${demo} · ${synced}`;
   els.catalogInfo.innerHTML = `
     <div class="catalog-row"><span class="catalog-label">المصدر:</span><span>${esc(meta.provider || 'غير محدد')}</span></div>
     <div class="catalog-row"><span class="catalog-label">المنتجات:</span><span>${meta.productCount || 0}</span></div>
     <div class="catalog-row"><span class="catalog-label">آخر تحديث:</span><span>${meta.syncedAt ? fullTime(meta.syncedAt) : '—'}</span></div>
-    ${meta.demo ? `<div style="color:var(--warn);font-size:11px;margin-top:4px">⚠ بيانات تجريبية</div>` : ''}
+    ${meta.demo  ? `<div style="color:var(--warn);font-size:11px;margin-top:4px">⚠ بيانات تجريبية</div>` : ''}
     ${meta.error ? `<div style="color:var(--danger);font-size:11px;margin-top:4px">خطأ: ${esc(meta.error)}</div>` : ''}`;
 }
 
@@ -553,13 +622,26 @@ function renderTemplatesList() {
 }
 
 // ═══════════════════════════════════════════════
+// Section collapse toggles (left panel)
+// ═══════════════════════════════════════════════
+
+document.querySelectorAll('.section-collapse-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const targetId = btn.dataset.target;
+    const body = $(targetId);
+    if (!body) return;
+    const collapsed = body.classList.toggle('collapsed');
+    btn.textContent = collapsed ? '▸' : '▾';
+  });
+});
+
+// ═══════════════════════════════════════════════
 // Modals
 // ═══════════════════════════════════════════════
 
 function openModal(id) {
   const modal = $(id);
   modal.hidden = false;
-  // focus first input
   setTimeout(() => {
     const input = modal.querySelector('input, textarea');
     if (input) input.focus();
@@ -569,11 +651,9 @@ function openModal(id) {
 function closeModal(id) {
   const modal = $(id);
   modal.hidden = true;
-  // clear error messages
   modal.querySelectorAll('.form-error').forEach((el) => { el.hidden = true; el.textContent = ''; });
 }
 
-// wire close buttons
 document.querySelectorAll('.modal-close, .modal-close-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     const modal = btn.closest('.modal-overlay');
@@ -591,8 +671,12 @@ $('btn-add-product').addEventListener('click', () => {
   $('product-code-input').value = '';
   openModal('modal-add-product');
 });
+$('btn-add-product-side').addEventListener('click', () => {
+  $('product-code-input').value = '';
+  openModal('modal-add-product');
+});
 $('btn-add-product-confirm').addEventListener('click', async () => {
-  const code = $('product-code-input').value.trim();
+  const code  = $('product-code-input').value.trim();
   const errEl = $('add-product-error');
   if (!code) { errEl.textContent = 'اكتبي كود المنتج'; errEl.hidden = false; return; }
   try {
@@ -609,7 +693,7 @@ $('btn-add-product-confirm').addEventListener('click', async () => {
 
 // — Simulate Incoming Modal —
 $('btn-simulate-confirm').addEventListener('click', async () => {
-  const body = $('simulate-input').value.trim();
+  const body  = $('simulate-input').value.trim();
   const errEl = $('simulate-error');
   if (!body) { errEl.textContent = 'اكتبي رسالة أول'; errEl.hidden = false; return; }
   try {
@@ -647,7 +731,7 @@ $('btn-new-conv-confirm').addEventListener('click', async () => {
 
 // — Add Note Modal —
 $('btn-note-confirm').addEventListener('click', async () => {
-  const body = $('note-input').value.trim();
+  const body  = $('note-input').value.trim();
   const errEl = $('note-error');
   if (!body) { errEl.textContent = 'اكتبي الملاحظة'; errEl.hidden = false; return; }
   try {
@@ -663,11 +747,28 @@ $('btn-note-confirm').addEventListener('click', async () => {
   }
 });
 
+// — Inline notes (left panel) —
+$('btn-side-note').addEventListener('click', async () => {
+  const body = $('side-note-input').value.trim();
+  if (!state.activeId) return;
+  if (!body) { toast('اكتبي الملاحظة', 'error'); return; }
+  try {
+    const data = await POST(`/conversations/${state.activeId}/notes`, { body });
+    $('side-note-input').value = '';
+    state.detail = data;
+    renderConvDetail(data);
+    toast('تم حفظ الملاحظة', 'success');
+  } catch (err) {
+    toast(err.message || 'تعذّر الحفظ', 'error');
+  }
+});
+
 // — Templates Modal —
 $('btn-manage-templates').addEventListener('click', () => {
   renderTemplatesManageModal();
   openModal('modal-templates');
 });
+
 function renderTemplatesManageModal() {
   const list = state.templates;
   $('templates-manage-list').innerHTML = list.length
@@ -690,8 +791,9 @@ function renderTemplatesManageModal() {
     });
   });
 }
+
 $('btn-template-save').addEventListener('click', async () => {
-  const body = $('new-template-input').value.trim();
+  const body  = $('new-template-input').value.trim();
   const errEl = $('template-error');
   if (!body) { errEl.textContent = 'اكتبي نص القالب'; errEl.hidden = false; return; }
   try {
@@ -714,7 +816,7 @@ function openEditReplyModal(body) {
   openModal('modal-edit-reply');
 }
 $('btn-edit-reply-send').addEventListener('click', async () => {
-  const body = $('edit-reply-input').value.trim();
+  const body  = $('edit-reply-input').value.trim();
   const errEl = $('edit-reply-error');
   if (!body) { errEl.textContent = 'اكتبي الرسالة'; errEl.hidden = false; return; }
   closeModal('modal-edit-reply');
@@ -839,7 +941,6 @@ els.btnSend.addEventListener('click', () => {
 });
 
 els.replyInput.addEventListener('keydown', (e) => {
-  // Ctrl+Enter or Cmd+Enter to send
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     e.preventDefault();
     sendMessage(els.replyInput.value.trim());
@@ -902,8 +1003,7 @@ els.btnBack.addEventListener('click', () => {
 document.querySelectorAll('.bottom-nav-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     if (btn.disabled) return;
-    const panel = btn.dataset.panel;
-    switchMobilePanel(panel);
+    switchMobilePanel(btn.dataset.panel);
   });
 });
 
@@ -932,7 +1032,63 @@ async function loadStatus() {
 }
 
 // ═══════════════════════════════════════════════
-// Auto-refresh (every 30 seconds when a conv is open)
+// Resize handles (drag to resize sections)
+// ═══════════════════════════════════════════════
+
+function initResizeHandles() {
+  document.querySelectorAll('.resize-handle').forEach((handle) => {
+    let startY    = 0;
+    let startH    = 0;
+    let targetEl  = null;
+
+    function getTarget() {
+      const kind = handle.dataset.resize;
+      if (kind === 'products') return els.productSection;
+      if (kind === 'suggestions') return els.suggestionsSection;
+      return null;
+    }
+
+    function onMove(e) {
+      const y = e.touches ? e.touches[0].clientY : e.clientY;
+      const delta = y - startY;
+      const newH  = Math.max(40, Math.min(300, startH + delta));
+      if (targetEl) targetEl.style.maxHeight = `${newH}px`;
+    }
+
+    function onUp() {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup',  onUp);
+      document.removeEventListener('touchmove', onMove);
+      document.removeEventListener('touchend',  onUp);
+      document.body.style.userSelect = '';
+      document.body.style.cursor     = '';
+    }
+
+    handle.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      targetEl = getTarget();
+      if (!targetEl) return;
+      startY = e.clientY;
+      startH = targetEl.getBoundingClientRect().height;
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor     = 'ns-resize';
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup',   onUp);
+    });
+
+    handle.addEventListener('touchstart', (e) => {
+      targetEl = getTarget();
+      if (!targetEl) return;
+      startY = e.touches[0].clientY;
+      startH = targetEl.getBoundingClientRect().height;
+      document.addEventListener('touchmove', onMove, { passive: true });
+      document.addEventListener('touchend',  onUp);
+    }, { passive: true });
+  });
+}
+
+// ═══════════════════════════════════════════════
+// Auto-refresh (every 30 seconds)
 // ═══════════════════════════════════════════════
 
 setInterval(() => {
@@ -940,7 +1096,6 @@ setInterval(() => {
   loadConversations();
   if (state.activeId) {
     refreshDetail(state.activeId).then(() => {
-      // only scroll if already at bottom
       const m = els.messages;
       const nearBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 100;
       if (nearBottom) scrollMessagesToBottom();
@@ -966,8 +1121,8 @@ function esc(str) {
 // ═══════════════════════════════════════════════
 
 function showLogin() {
-  $('login').hidden = false;
-  $('app').inert = true;
+  $('login').hidden   = false;
+  $('app').inert      = true;
   $('bottom-nav').inert = true;
 }
 
@@ -991,11 +1146,13 @@ $('btn-logout').addEventListener('click', async () => {
 
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#161311' : '#1E1A17';
+  document.querySelector('meta[name="theme-color"]').content =
+    theme === 'dark' ? '#1a1714' : '#f5f0eb';
   $('btn-theme').setAttribute('aria-pressed', String(theme === 'dark'));
 }
 
 setTheme(document.documentElement.dataset.theme);
+
 $('btn-theme').addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   setTheme(next);
@@ -1013,11 +1170,9 @@ $('btn-toggle-suggestions').addEventListener('click', () => {
 });
 
 async function init() {
-  // Start on mobile with inbox panel
-  if (window.innerWidth <= 680) {
-    switchMobilePanel('inbox');
-  }
+  if (window.innerWidth <= 680) switchMobilePanel('inbox');
   applySuggestionsOpen();
+  initResizeHandles();
 
   const session = await GET('/auth/session').catch(() => null);
   if (session && !session.signedIn) return showLogin();

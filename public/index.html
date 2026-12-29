@@ -3,14 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#1E1A17" />
+  <meta name="theme-color" content="#1a1714" />
   <title>KENZE — مساعدة الردود</title>
   <script>
-    // Set the theme before the first paint to avoid a light flash.
     let savedTheme = null;
     try { savedTheme = localStorage.getItem('theme'); } catch {}
     document.documentElement.dataset.theme =
-      savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      savedTheme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
   </script>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -19,10 +18,11 @@
 <!-- ───────────────────────── TOAST ───────────────────────── -->
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+<!-- ───────────────────────── LOGIN ───────────────────────── -->
 <div id="login" class="login" hidden>
   <form id="login-form" class="login-card">
-    <div class="empty-logo">K</div>
-    <h1>KENZE</h1>
+    <div class="login-logo">K</div>
+    <h1 class="login-brand">KENZE</h1>
     <label for="login-password" class="form-label">كلمة السر</label>
     <input id="login-password" type="password" class="form-input" autocomplete="current-password" required />
     <div id="login-error" class="form-error" role="alert" hidden></div>
@@ -33,16 +33,191 @@
 <!-- ───────────────────────── APP SHELL ───────────────────── -->
 <div id="app" class="app">
 
-  <!-- ══════════════ SIDEBAR ══════════════ -->
+  <!-- ══════════════ DETAIL PANEL (LEFT — products + notes) ══════════════ -->
+  <aside id="detail-panel" class="detail-panel" aria-label="تفاصيل المحادثة">
+
+    <!-- Products -->
+    <section id="side-products" class="detail-section" hidden>
+      <div class="detail-section-header" id="detail-products-header">
+        <span class="panel-title">المنتجات المكتشفة</span>
+        <div class="detail-section-controls">
+          <button id="btn-add-product-side" class="text-btn small" aria-label="إضافة منتج">+ إضافة</button>
+          <button class="section-collapse-btn" data-target="side-products-body" aria-label="طي القسم">▾</button>
+        </div>
+      </div>
+      <div id="side-products-body" class="section-body">
+        <div id="side-products-list" class="product-cards"></div>
+      </div>
+    </section>
+
+    <!-- Notes -->
+    <section id="notes-section" class="detail-section" hidden>
+      <div class="detail-section-header">
+        <span class="panel-title">ملاحظات داخلية</span>
+        <button class="section-collapse-btn" data-target="notes-body" aria-label="طي القسم">▾</button>
+      </div>
+      <div id="notes-body" class="section-body">
+        <div id="notes-list" class="notes-list"></div>
+        <textarea id="side-note-input" class="form-input note-input" rows="3" maxlength="1000"
+          placeholder="اكتبي ملاحظة داخلية…" aria-label="ملاحظة داخلية"></textarea>
+        <button id="btn-side-note" class="btn-accent">حفظ الملاحظة</button>
+        <span class="muted-text note-hint">الملاحظات مش بتتبعت للعميلة</span>
+      </div>
+    </section>
+
+    <!-- Templates -->
+    <section class="detail-section">
+      <div class="detail-section-header">
+        <span class="panel-title">قوالب الردود</span>
+        <div class="detail-section-controls">
+          <button id="btn-manage-templates" class="text-btn small">إدارة</button>
+          <button class="section-collapse-btn" data-target="templates-body" aria-label="طي القسم">▾</button>
+        </div>
+      </div>
+      <div id="templates-body" class="section-body">
+        <div id="templates-list" class="templates-list">
+          <span class="muted-text">لا يوجد قوالب بعد</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Catalog info -->
+    <section class="detail-section">
+      <div class="detail-section-header">
+        <span class="panel-title">الكتالوج</span>
+        <div class="detail-section-controls">
+          <button id="btn-sync-catalog-2" class="text-btn small">تحديث</button>
+          <button class="section-collapse-btn" data-target="catalog-body" aria-label="طي القسم">▾</button>
+        </div>
+      </div>
+      <div id="catalog-body" class="section-body">
+        <div id="catalog-info" class="catalog-info">
+          <span class="muted-text">جاري التحميل…</span>
+        </div>
+      </div>
+    </section>
+
+  </aside>
+
+  <!-- ══════════════ MAIN CHAT AREA (CENTER) ══════════════ -->
+  <main id="main" class="main" aria-label="المحادثة الحالية">
+
+    <!-- Empty state -->
+    <div id="empty-state" class="empty-state">
+      <div class="empty-logo">K</div>
+      <h2>KENZE</h2>
+      <p>اختاري محادثة من القائمة أو ابدئي محادثة جديدة</p>
+      <div id="demo-notice" class="demo-notice" role="alert" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <span id="demo-notice-text"></span>
+      </div>
+    </div>
+
+    <!-- Active conversation panel -->
+    <div id="conv-panel" class="conv-panel" hidden>
+
+      <!-- Chat Header -->
+      <header class="chat-header">
+        <button id="btn-back" class="icon-btn back-btn" aria-label="رجوع للقائمة">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <div id="chat-avatar" class="conv-avatar chat-avatar" aria-hidden="true"></div>
+        <div class="chat-header-info">
+          <div class="chat-header-name" id="chat-name"></div>
+          <div class="chat-header-meta">
+            <span id="chat-stage-badge" class="stage-badge"></span>
+            <span id="chat-last-time" class="chat-last-time"></span>
+            <span id="chat-demo-dot" class="demo-dot" title="وضع تجريبي — الرسائل مش بتوصل لفيسبوك">تجريبي</span>
+          </div>
+        </div>
+        <div class="chat-header-actions">
+          <button id="btn-conv-menu" class="icon-btn" aria-label="خيارات المحادثة">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+          </button>
+        </div>
+        <!-- Conversation Menu Dropdown -->
+        <div id="conv-menu" class="dropdown-menu" hidden role="menu">
+          <button class="dropdown-item" data-action="toggle-important" role="menuitem">⭐ تمييز كمهم</button>
+          <button class="dropdown-item" data-action="snooze-6" role="menuitem">⏰ تأجيل 6 ساعات</button>
+          <button class="dropdown-item" data-action="snooze-24" role="menuitem">⏰ تأجيل 24 ساعة</button>
+          <button class="dropdown-item" data-action="unsnooze" role="menuitem">▶️ إلغاء التأجيل</button>
+          <button class="dropdown-item" data-action="add-note" role="menuitem">📝 إضافة ملاحظة</button>
+          <button class="dropdown-item" data-action="simulate-incoming" role="menuitem">📩 محاكاة رسالة واردة</button>
+          <hr class="dropdown-divider" />
+          <button class="dropdown-item danger" data-action="mark-not-interested" role="menuitem">✕ مش مهتمة</button>
+        </div>
+      </header>
+
+      <!-- Stage Quick-Actions -->
+      <div class="stage-actions" id="stage-actions">
+        <button class="stage-btn" data-stage="chose_color">اختارت لون</button>
+        <button class="stage-btn" data-stage="missing_info">معلومات ناقصة</button>
+        <button class="stage-btn" data-stage="order_confirmed">تم الأوردر ✓</button>
+        <button class="stage-btn" data-stage="not_interested">مش مهتمة</button>
+      </div>
+
+      <!-- Follow-up Banner -->
+      <div id="followup-banner" class="followup-banner" hidden role="alert">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span id="followup-banner-text"></span>
+        <button id="btn-followup" class="followup-btn">متابعة</button>
+      </div>
+
+      <!-- Message History -->
+      <div id="messages" class="messages" aria-label="رسائل المحادثة" aria-live="polite"></div>
+
+      <!-- Resize handle between messages and products -->
+      <div class="resize-handle" data-resize="products" aria-hidden="true"></div>
+
+      <!-- Detected Products (inline — shown on tablet/mobile) -->
+      <section id="products-section" class="products-section" hidden>
+        <div class="products-section-header">
+          <span class="section-title">المنتجات المذكورة</span>
+          <button id="btn-add-product" class="text-btn" aria-label="إضافة منتج">+ إضافة</button>
+        </div>
+        <div id="products-list" class="products-list"></div>
+        <div id="product-warnings" class="product-warnings"></div>
+      </section>
+
+      <!-- Resize handle between suggestions and messages -->
+      <div class="resize-handle" data-resize="suggestions" aria-hidden="true"></div>
+
+      <!-- Suggested Replies -->
+      <section id="suggestions-section" class="suggestions-section" hidden>
+        <button id="btn-toggle-suggestions" class="suggestions-toggle" type="button" aria-expanded="true">ردود مقترحة</button>
+        <div id="suggestions-list" class="suggestions-list"></div>
+      </section>
+
+      <!-- Reply Composer -->
+      <div class="composer">
+        <div class="composer-inner">
+          <textarea id="reply-input" class="reply-input" placeholder="اكتبي ردك هنا…" rows="1" aria-label="كتابة رد"></textarea>
+          <div class="composer-side-actions">
+            <button id="btn-save-template" class="icon-btn composer-icon-btn" title="حفظ كقالب رد" aria-label="حفظ كقالب رد">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            </button>
+            <button id="btn-send" class="send-btn" aria-label="إرسال الرسالة">
+              إرسال
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /conv-panel -->
+
+  </main>
+
+  <!-- ══════════════ SIDEBAR (RIGHT — conversations) ══════════════ -->
   <aside id="sidebar" class="sidebar" aria-label="قائمة المحادثات">
 
+    <!-- Sidebar Header -->
     <header class="sidebar-header">
       <div class="brand">
-        <span class="brand-logo">K</span>
         <span class="brand-name">KENZE</span>
       </div>
       <div class="sidebar-actions">
-        <button id="btn-theme" class="icon-btn" title="الوضع الليلي" aria-label="الوضع الليلي">
+        <button id="btn-theme" class="icon-btn" title="تغيير الوضع" aria-label="تغيير الوضع">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
         </button>
         <button id="btn-logout" class="icon-btn" title="تسجيل الخروج" aria-label="تسجيل الخروج" hidden>
@@ -57,13 +232,13 @@
       </div>
     </header>
 
-    <!-- search -->
+    <!-- Search -->
     <div class="search-wrap">
       <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <input id="search-input" type="search" placeholder="ابحثي عن عميلة…" aria-label="بحث في المحادثات" autocomplete="off" />
     </div>
 
-    <!-- filters -->
+    <!-- Filters -->
     <nav class="filters" aria-label="فلترة المحادثات">
       <button class="filter-btn active" data-filter="all">الكل<span id="badge-all" class="badge"></span></button>
       <button class="filter-btn" data-filter="unread">جديد<span id="badge-unread" class="badge"></span></button>
@@ -75,150 +250,13 @@
       <button class="filter-btn" data-filter="not_interested">مش مهتمة</button>
     </nav>
 
-    <!-- conversation list -->
+    <!-- Conversation List -->
     <div id="conv-list" class="conv-list" role="list" aria-label="قائمة المحادثات">
       <div class="list-loading">جاري التحميل…</div>
     </div>
 
-    <!-- catalog status bar -->
+    <!-- Catalog Status -->
     <footer id="catalog-status" class="catalog-status" title="حالة الكتالوج"></footer>
-
-  </aside>
-
-  <!-- ══════════════ MAIN CHAT AREA ══════════════ -->
-  <main id="main" class="main" aria-label="المحادثة الحالية">
-
-    <!-- empty state when no conversation selected -->
-    <div id="empty-state" class="empty-state">
-      <div class="empty-logo">K</div>
-      <h2>KENZE</h2>
-      <p>اختاري محادثة من القائمة أو ابدئي محادثة جديدة</p>
-      <div id="demo-notice" class="demo-notice" role="alert" hidden>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-        <span id="demo-notice-text"></span>
-      </div>
-    </div>
-
-    <!-- active conversation panel (hidden until a convo is selected) -->
-    <div id="conv-panel" class="conv-panel" hidden>
-
-      <!-- ── Chat Header ── -->
-      <header class="chat-header">
-        <button id="btn-back" class="icon-btn back-btn" aria-label="رجوع للقائمة">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-        </button>
-        <div class="chat-header-info">
-          <div class="chat-header-name" id="chat-name"></div>
-          <div class="chat-header-meta">
-            <span id="chat-stage-badge" class="stage-badge"></span>
-            <span id="chat-last-time" class="chat-last-time"></span>
-            <span id="chat-demo-dot" class="demo-dot" title="وضع تجريبي — الرسائل مش بتوصل لفيسبوك">تجريبي</span>
-          </div>
-        </div>
-        <button id="btn-conv-menu" class="icon-btn" aria-label="خيارات المحادثة">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-        </button>
-      </header>
-
-      <!-- ── Conversation Menu Dropdown ── -->
-      <div id="conv-menu" class="dropdown-menu" hidden role="menu">
-        <button class="dropdown-item" data-action="toggle-important" role="menuitem">⭐ تمييز كمهم</button>
-        <button class="dropdown-item" data-action="snooze-6" role="menuitem">⏰ تأجيل 6 ساعات</button>
-        <button class="dropdown-item" data-action="snooze-24" role="menuitem">⏰ تأجيل 24 ساعة</button>
-        <button class="dropdown-item" data-action="unsnooze" role="menuitem">▶️ إلغاء التأجيل</button>
-        <button class="dropdown-item" data-action="add-note" role="menuitem">📝 إضافة ملاحظة</button>
-        <button class="dropdown-item" data-action="simulate-incoming" role="menuitem">📩 محاكاة رسالة واردة</button>
-        <hr class="dropdown-divider" />
-        <button class="dropdown-item danger" data-action="mark-not-interested" role="menuitem">✕ مش مهتمة</button>
-      </div>
-
-      <!-- ── Stage Quick-Actions ── -->
-      <div class="stage-actions" id="stage-actions">
-        <button class="stage-btn" data-stage="chose_color">اختارت لون</button>
-        <button class="stage-btn" data-stage="missing_info">معلومات ناقصة</button>
-        <button class="stage-btn" data-stage="order_confirmed">تم الأوردر ✓</button>
-        <button class="stage-btn" data-stage="not_interested">مش مهتمة</button>
-      </div>
-
-      <!-- ── Follow-up Banner ── -->
-      <div id="followup-banner" class="followup-banner" hidden role="alert">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        <span id="followup-banner-text"></span>
-        <button id="btn-followup" class="followup-btn">متابعة</button>
-      </div>
-
-      <!-- ── Message History ── -->
-      <div id="messages" class="messages" aria-label="رسائل المحادثة" aria-live="polite"></div>
-
-      <!-- ── Detected Products ── -->
-      <section id="products-section" class="products-section" hidden>
-        <div class="products-section-header">
-          <span class="section-title">المنتجات المذكورة</span>
-          <button id="btn-add-product" class="text-btn" aria-label="إضافة منتج">+ إضافة</button>
-        </div>
-        <div id="products-list" class="products-list"></div>
-        <div id="product-warnings" class="product-warnings"></div>
-      </section>
-
-      <!-- ── Suggested Replies ── -->
-      <section id="suggestions-section" class="suggestions-section" hidden>
-        <button id="btn-toggle-suggestions" class="suggestions-toggle" type="button" aria-expanded="true">ردود مقترحة</button>
-        <div id="suggestions-list" class="suggestions-list"></div>
-      </section>
-
-      <!-- ── Reply Composer ── -->
-      <div class="composer">
-        <div class="composer-inner">
-          <textarea id="reply-input" class="reply-input" placeholder="اكتبي ردك هنا…" rows="2" aria-label="كتابة رد"></textarea>
-          <div class="composer-actions">
-            <button id="btn-save-template" class="text-btn small" title="حفظ كقالب رد" aria-label="حفظ كقالب رد">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-              حفظ قالب
-            </button>
-            <button id="btn-send" class="send-btn" aria-label="إرسال الرسالة">
-              إرسال
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-            </button>
-          </div>
-        </div>
-      </div>
-
-    </div><!-- /conv-panel -->
-
-  </main>
-
-  <!-- ══════════════ RIGHT PANEL (desktop) ══════════════ -->
-  <aside id="detail-panel" class="detail-panel" aria-label="تفاصيل إضافية">
-
-    <!-- Templates -->
-    <section class="detail-section">
-      <div class="detail-section-header">
-        <span class="section-title">قوالب الردود</span>
-        <button id="btn-manage-templates" class="text-btn small">إدارة</button>
-      </div>
-      <div id="templates-list" class="templates-list">
-        <span class="muted-text">لا يوجد قوالب بعد</span>
-      </div>
-    </section>
-
-    <!-- Catalog info -->
-    <section class="detail-section">
-      <div class="detail-section-header">
-        <span class="section-title">الكتالوج</span>
-        <button id="btn-sync-catalog-2" class="text-btn small">تحديث</button>
-      </div>
-      <div id="catalog-info" class="catalog-info">
-        <span class="muted-text">جاري التحميل…</span>
-      </div>
-    </section>
-
-    <!-- Notes (shown when conv is active) -->
-    <section id="notes-section" class="detail-section" hidden>
-      <div class="detail-section-header">
-        <span class="section-title">ملاحظات داخلية</span>
-      </div>
-      <div id="notes-list" class="notes-list"></div>
-    </section>
 
   </aside>
 
